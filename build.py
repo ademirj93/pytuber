@@ -16,7 +16,7 @@ import subprocess
 try:
     from updater import APP_VERSION
 except ImportError:
-    APP_VERSION = "0.9.0"
+    APP_VERSION = "0.12.03"
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -114,6 +114,7 @@ def run_pyinstaller():
         f"--icon={icon_src}",
         f"--add-data={static_src};static",
         f"--add-data={assets_src};assets",
+        "--hidden-import=video_exporter",
         "--uac-admin",
         "--clean",
     ]

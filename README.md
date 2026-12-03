@@ -12,7 +12,7 @@
 [![Python Version](https://img.shields.io/badge/python-3.14%20%7C%203.13%20%7C%203.12-blue.svg?style=flat-square&logo=python)](https://www.python.org/)
 [![Pygame-CE](https://img.shields.io/badge/engine-pygame--ce%202.5.8+-orange.svg?style=flat-square)](https://pyga.me/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6.svg?style=flat-square&logo=windows)](https://github.com/ademirj93/pytuber/releases)
-[![Release](https://img.shields.io/badge/release-v0.11.25b3-6366F1.svg?style=flat-square)](https://github.com/ademirj93/pytuber/releases)
+[![Release](https://img.shields.io/badge/release-v0.12.03-6366F1.svg?style=flat-square)](https://github.com/ademirj93/pytuber/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg?style=flat-square)](/LICENSE)
 
 </div>
@@ -88,6 +88,15 @@ O **Pytuber Studio** permite dar vida ao seu avatar em transmissões ao vivo ou 
 - **Modal Integrado:** Exibe notas da versão (_changelog_), versão atual vs. nova e botão de download.
 - **Instalação em 1 Clique:** O instalador é baixado com barra de progresso em tempo real; ao concluir, o Pytuber é encerrado de forma limpa e o instalador é executado automaticamente.
 
+### 🎬 7. Exportação de Vídeo por Áudio (Chroma Key & QuickTime Transparente)
+
+- **Animação Automática por Áudio:** Envie qualquer arquivo de áudio (`WAV`, `MP3`, `OGG`, `M4A`, `FLAC`, `AAC`, `OPUS`) para gerar um vídeo com os movimentos de boca, respiração, oscilação e piscadas do avatar sincronizados à fala.
+- **Formatos Suportados:**
+  - **Chroma Key (`.mp4`):** H.264 de alta qualidade com cor Chroma Key personalizável.
+  - **QuickTime ProRes 4444 (`.mov`):** Vídeo com fundo transparente real (canal Alpha `yuva444p10le`), ideal para Premiere Pro, DaVinci Resolve, After Effects e CapCut.
+  - **QuickTime Animation / RLE (`.mov`):** Vídeo com fundo transparente sem perdas (`argb`) e arquivos mais compactos para gráficos 2D.
+- **Controle Completo:** Escolha resolução (`720p` / `1080p`), taxa de quadros (`30` / `60 FPS`), sensibilidade da boca com prévia em tempo real da porcentagem de fala detectada, e barra de progresso com botão para abrir a pasta ao concluir.
+
 ---
 
 ## 🚀 Instalação e Execução
@@ -96,6 +105,7 @@ O **Pytuber Studio** permite dar vida ao seu avatar em transmissões ao vivo ou 
 
 - **Windows 10** ou **Windows 11** (64-bit)
 - **Python 3.14+** (recomendado: [Python 3.14.10](https://www.python.org/downloads/release/python-31410/)) ou Python 3.12 / 3.13
+- **FFmpeg** (necessário apenas para o recurso de *Exportação de Vídeo por Áudio* — no Windows: `winget install Gyan.FFmpeg`)
 
 ### 1. Clonar o Repositório
 
@@ -178,7 +188,7 @@ python build.py
 1. **Limpeza:** Remove compilações anteriores (`build/`, `dist/`).
 2. **PyInstaller (`--onedir`):** Empacota a aplicação com ícone oficial, sem console preto de fundo, vinculando automaticamente todas as bibliotecas da `.venv`.
 3. **Inno Setup 7:** Gera o instalador standalone compacto com compressão LZMA2 ultra:
-   - Caminho de saída: `dist\installer\Pytuber_Setup_v0.9.0.exe`
+   - Caminho de saída: `dist\installer\Pytuber_Setup_v0.12.03.exe`
    - Atalhos na Área de Trabalho e Menu Iniciar
    - Identificador único (`AppId` GUID) que permite que atualizações futuras sobrescrevam versões antigas de forma limpa.
 

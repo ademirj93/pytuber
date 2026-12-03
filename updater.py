@@ -17,8 +17,8 @@ import urllib.request
 import urllib.error
 
 # --- Versão e Metadados Centrais ---
-APP_VERSION = "0.11.25b3"
-RELEASE_DATE = "25/11/2026"
+APP_VERSION = "0.12.03"
+RELEASE_DATE = "03/12/2026"
 GITHUB_OWNER = "ademirj93"
 GITHUB_REPO = "pytuber"
 GITHUB_RELEASES_URL = f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases"

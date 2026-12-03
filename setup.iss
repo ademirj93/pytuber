@@ -5,7 +5,7 @@
 ; ==============================================================================
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.11.25b3"
+  #define MyAppVersion "0.12.03"
 #endif
 
 #define MyAppName "Pytuber"

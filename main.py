@@ -37,6 +37,21 @@ from updater import (
     UpdateStatus,
 )
 
+from video_exporter import (
+    EXPORT_FORMATS,
+    EXPORT_FORMAT_CHROMA_MP4,
+    EXPORT_FORMAT_MOV_PRORES,
+    EXPORT_FORMAT_MOV_QTRLE,
+    ExportStatus,
+    VideoExportState,
+    find_ffmpeg,
+    analyze_audio_file,
+    compute_frame_envelope,
+    compute_speaking_mask,
+    prepare_render_bundle,
+    export_video_async,
+)
+
 # --- Gerenciamento de Privilégios de Administrador e Diretório Base ---
 def is_admin():
     """Verifica se o processo atual possui privilégios de Administrador no Windows."""
@@ -260,6 +275,100 @@ def draw_icon_disk(surface, center, size=13, color=Theme.TEXT_PRIMARY):
     pygame.draw.rect(surf, (20, 20, 26), (3, 1, size - 7, 3))
     pygame.draw.rect(surf, (20, 20, 26), (3, size - 5, size - 6, 3), border_radius=1)
     surface.blit(surf, (cx - size // 2, cy - size // 2))
+
+def draw_icon_video(surface, center, size=14, color=Theme.TEXT_PRIMARY):
+    """Desenha um ícone vetorial de câmera de vídeo estilo Bootstrap Icons (bi-camera-video-fill)."""
+    cx, cy = center
+    body_w = int(size * 0.72)
+    body_h = int(size * 0.68)
+    body = pygame.Rect(cx - size // 2, cy - body_h // 2, body_w, body_h)
+    pygame.draw.rect(surface, color, body, border_radius=2)
+    lens_x = body.right + 1
+    lens_pts = [
+        (lens_x, cy - 2),
+        (cx + size // 2 + 1, cy - body_h // 2 + 1),
+        (cx + size // 2 + 1, cy + body_h // 2 - 1),
+        (lens_x, cy + 2),
+    ]
+    pygame.draw.polygon(surface, color, lens_pts)
+
+def get_video_modal_layout():
+    """Retorna todos os retângulos do modal de exportação de vídeo para renderização e cliques."""
+    modal_w, modal_h = 640, 556
+    modal_rect = pygame.Rect((SCREEN_WIDTH - modal_w) // 2, (SCREEN_HEIGHT - modal_h) // 2, modal_w, modal_h)
+    btn_close = pygame.Rect(modal_rect.right - 36, modal_rect.y + 14, 24, 24)
+
+    audio_card = pygame.Rect(modal_rect.x + 24, modal_rect.y + 72, modal_rect.width - 48, 58)
+    btn_pick_audio = pygame.Rect(audio_card.right - 134, audio_card.y + 13, 122, 32)
+
+    fmt_y = audio_card.bottom + 28
+    fmt_gap = 8
+    fmt_w = (modal_rect.width - 48 - fmt_gap * 2) // 3
+    fmt_btns = []
+    for idx, fmt in enumerate(EXPORT_FORMATS):
+        fx = modal_rect.x + 24 + idx * (fmt_w + fmt_gap)
+        fmt_btns.append((fmt, pygame.Rect(fx, fmt_y, fmt_w, 38)))
+
+    btn_chroma_color = pygame.Rect(modal_rect.right - 166, fmt_y + 44, 142, 26)
+
+    cfg_y = fmt_y + 80
+    half_w = (modal_rect.width - 48 - 12) // 2
+    cfg_left = pygame.Rect(modal_rect.x + 24, cfg_y, half_w, 92)
+    cfg_right = pygame.Rect(cfg_left.right + 12, cfg_y, half_w, 92)
+
+    btn_res_720 = pygame.Rect(cfg_left.right - 166, cfg_left.y + 12, 76, 28)
+    btn_res_1080 = pygame.Rect(cfg_left.right - 84, cfg_left.y + 12, 72, 28)
+    btn_fps_30 = pygame.Rect(cfg_left.right - 166, cfg_left.y + 52, 76, 28)
+    btn_fps_60 = pygame.Rect(cfg_left.right - 84, cfg_left.y + 52, 72, 28)
+
+    row_blink = pygame.Rect(cfg_right.x + 8, cfg_right.y + 8, cfg_right.width - 16, 36)
+    sw_blink = pygame.Rect(row_blink.right - 46, row_blink.y + 7, 42, 22)
+    row_anim = pygame.Rect(cfg_right.x + 8, cfg_right.y + 48, cfg_right.width - 16, 36)
+    sw_anim = pygame.Rect(row_anim.right - 46, row_anim.y + 7, 42, 22)
+
+    sens_card = pygame.Rect(modal_rect.x + 24, cfg_left.bottom + 12, modal_rect.width - 48, 66)
+    thresh_slider = pygame.Rect(sens_card.x + 14, sens_card.y + 34, sens_card.width - 28, 12)
+
+    footer_y = modal_rect.bottom - 52
+    btn_generate = pygame.Rect(modal_rect.right - 178, footer_y, 154, 36)
+    btn_dismiss = pygame.Rect(btn_generate.left - 108, footer_y, 98, 36)
+
+    prog_bar = pygame.Rect(modal_rect.x + 24, sens_card.bottom + 32, modal_rect.width - 48, 12)
+    btn_cancel_export = pygame.Rect(modal_rect.right - 150, footer_y, 126, 36)
+
+    btn_done_close = pygame.Rect(modal_rect.right - 118, footer_y, 94, 36)
+    btn_open_folder = pygame.Rect(btn_done_close.left - 144, footer_y, 134, 36)
+    btn_new_export = pygame.Rect(btn_open_folder.left - 122, footer_y, 112, 36)
+
+    return {
+        "modal_rect": modal_rect,
+        "btn_close": btn_close,
+        "audio_card": audio_card,
+        "btn_pick_audio": btn_pick_audio,
+        "fmt_y": fmt_y,
+        "fmt_btns": fmt_btns,
+        "btn_chroma_color": btn_chroma_color,
+        "cfg_left": cfg_left,
+        "cfg_right": cfg_right,
+        "btn_res_720": btn_res_720,
+        "btn_res_1080": btn_res_1080,
+        "btn_fps_30": btn_fps_30,
+        "btn_fps_60": btn_fps_60,
+        "row_blink": row_blink,
+        "sw_blink": sw_blink,
+        "row_anim": row_anim,
+        "sw_anim": sw_anim,
+        "sens_card": sens_card,
+        "thresh_slider": thresh_slider,
+        "footer_y": footer_y,
+        "btn_generate": btn_generate,
+        "btn_dismiss": btn_dismiss,
+        "prog_bar": prog_bar,
+        "btn_cancel_export": btn_cancel_export,
+        "btn_done_close": btn_done_close,
+        "btn_open_folder": btn_open_folder,
+        "btn_new_export": btn_new_export,
+    }
 
 def draw_icon_lock(surface, center, is_locked, color):
     """Desenha um ícone vetorial de cadeado moderno."""
@@ -916,10 +1025,30 @@ def main():
     vcam_install_status = {'in_progress': False, 'message': None}
     show_update_modal = False
     show_about_modal = False
+    show_video_modal = False
     update_modal_seen = False
     btn_update_pill = None
     btn_check_updates = None
     btn_about = None
+
+    # Estado do Exportador de Vídeo por Áudio
+    video_export_state = VideoExportState()
+    video_modal_audio_path = ""
+    video_modal_audio_info = None
+    video_modal_audio_rms = None
+    video_modal_audio_rms_fps = None
+    video_modal_format = EXPORT_FORMAT_CHROMA_MP4
+    video_modal_fps = 30
+    video_modal_res = (1280, 720)
+    video_modal_threshold = 0.025
+    video_modal_dragging_thresh = False
+    video_modal_animations = config.get('animations_enabled', True)
+    video_modal_blinking = True
+    video_modal_chroma_color = None
+    video_modal_ffmpeg_path = None
+    video_modal_audio_error = ""
+    video_modal_analyzing_audio = False
+    video_modal_audio_load_result = {"done": False, "info": None, "error": ""}
     
     last_cycle_profile_pressed = False
     current_profile_index = -1
@@ -937,6 +1066,24 @@ def main():
             notification_text = vcam_install_status['message']
             notification_time = time.time()
             vcam_install_status['message'] = None
+
+        # Consome resultado da análise assíncrona do áudio selecionado no modal de vídeo
+        if video_modal_audio_load_result["done"]:
+            video_modal_analyzing_audio = False
+            if video_modal_audio_load_result["error"]:
+                video_modal_audio_info = None
+                video_modal_audio_rms = None
+                video_modal_audio_error = video_modal_audio_load_result["error"]
+            else:
+                video_modal_audio_info = video_modal_audio_load_result["info"]
+                video_modal_audio_rms = compute_frame_envelope(
+                    video_modal_audio_info["samples"],
+                    video_modal_audio_info["sample_rate"],
+                    video_modal_fps,
+                )
+                video_modal_audio_rms_fps = video_modal_fps
+                video_modal_audio_error = ""
+            video_modal_audio_load_result["done"] = False
 
         # Exibe o modal de atualização automaticamente 1 vez ao detectar nova versão
         if GLOBAL_UPDATE_INFO.status == UpdateStatus.AVAILABLE and not update_modal_seen and current_state == "MENU":
@@ -984,17 +1131,18 @@ def main():
         # Coluna Esquerda: Preview e Controles Principais (x: 20, largura: 430)
         col_left_x = 20
         col_left_w = 430
-        preview_card_rect = pygame.Rect(col_left_x, 68, col_left_w, 420)
-        preview_viewport_rect = pygame.Rect(col_left_x + 16, 122, col_left_w - 32, 268)
-        status_badge_rect = pygame.Rect(col_left_x + 16, 400, 140, 28)
+        preview_card_rect = pygame.Rect(col_left_x, 68, col_left_w, 384)
+        preview_viewport_rect = pygame.Rect(col_left_x + 16, 122, col_left_w - 32, 276)
+        status_badge_rect = pygame.Rect(col_left_x + 16, 410, 140, 28)
 
-        controls_card_rect = pygame.Rect(col_left_x, 500, col_left_w, 206)
-        btn_start = pygame.Rect(col_left_x + 16, 514, col_left_w - 32, 50)
-        btn_virtualcam_card = pygame.Rect(col_left_x + 16, 574, col_left_w - 32, 42)
+        controls_card_rect = pygame.Rect(col_left_x, 464, col_left_w, 242)
+        btn_start = pygame.Rect(col_left_x + 16, 478, col_left_w - 32, 48)
+        btn_virtualcam_card = pygame.Rect(col_left_x + 16, 536, col_left_w - 32, 42)
         btn_virtualcam_switch = pygame.Rect(btn_virtualcam_card.right - 54, btn_virtualcam_card.y + 10, 42, 22)
 
-        btn_positioning = pygame.Rect(col_left_x + 16, 626, (col_left_w - 40) // 2, 38)
-        btn_wardrobe = pygame.Rect(btn_positioning.right + 8, 626, (col_left_w - 40) // 2, 38)
+        btn_positioning = pygame.Rect(col_left_x + 16, 588, (col_left_w - 40) // 2, 38)
+        btn_wardrobe = pygame.Rect(btn_positioning.right + 8, 588, (col_left_w - 40) // 2, 38)
+        btn_export_video = pygame.Rect(col_left_x + 16, 636, col_left_w - 32, 42)
 
         # Coluna Direita: Cards Agrupados (x: 470, largura: 790)
         col_right_x = 470
@@ -1117,6 +1265,222 @@ def main():
                             continue
                         elif not about_rect.collidepoint(pos):
                             show_about_modal = False
+                            continue
+                        continue
+
+                    # Interações do Modal de Exportação de Vídeo por Áudio (se visível)
+                    if show_video_modal:
+                        vm = get_video_modal_layout()
+                        exp_snap = video_export_state.snapshot()
+                        exp_status = exp_snap["status"]
+                        is_busy = exp_status in (ExportStatus.ANALYZING, ExportStatus.RENDERING, ExportStatus.FINALIZING)
+
+                        if vm["btn_close"].collidepoint(pos):
+                            if not is_busy:
+                                show_video_modal = False
+                            else:
+                                video_export_state.request_cancel()
+                            continue
+
+                        if is_busy:
+                            if vm["btn_cancel_export"].collidepoint(pos):
+                                video_export_state.request_cancel()
+                            continue
+
+                        if exp_status == ExportStatus.DONE:
+                            if vm["btn_open_folder"].collidepoint(pos) and exp_snap["output_path"]:
+                                out_abs = os.path.abspath(exp_snap["output_path"])
+                                try:
+                                    if sys.platform == "win32" and os.path.exists(out_abs):
+                                        subprocess.Popen(["explorer", "/select,", out_abs])
+                                    else:
+                                        os.startfile(os.path.dirname(out_abs))
+                                except Exception as ex:
+                                    print(f"Erro ao abrir pasta: {ex}")
+                                continue
+                            elif vm["btn_new_export"].collidepoint(pos):
+                                video_export_state.reset()
+                                continue
+                            elif vm["btn_done_close"].collidepoint(pos) or not vm["modal_rect"].collidepoint(pos):
+                                video_export_state.reset()
+                                show_video_modal = False
+                                continue
+                            continue
+
+                        # Estado IDLE / CANCELLED / ERROR: permite ajustar configurações e iniciar
+                        if not vm["modal_rect"].collidepoint(pos):
+                            show_video_modal = False
+                            continue
+
+                        if vm["btn_dismiss"].collidepoint(pos):
+                            show_video_modal = False
+                            continue
+
+                        # Escolher arquivo de áudio
+                        if vm["btn_pick_audio"].collidepoint(pos) and not video_modal_analyzing_audio:
+                            root = tk.Tk()
+                            root.withdraw()
+                            root.attributes('-topmost', True)
+                            picked = filedialog.askopenfilename(
+                                title="Selecione o Arquivo de Áudio",
+                                filetypes=[
+                                    ("Arquivos de Áudio", "*.wav *.mp3 *.ogg *.m4a *.flac *.aac *.opus *.wma"),
+                                    ("Todos os Arquivos", "*.*"),
+                                ],
+                            )
+                            root.destroy()
+                            if picked:
+                                video_modal_audio_path = picked
+                                video_modal_audio_error = ""
+                                video_modal_audio_info = None
+                                video_modal_audio_rms = None
+                                video_modal_analyzing_audio = True
+                                video_export_state.reset()
+
+                                def _analyze_worker(audio_p=picked, ff=video_modal_ffmpeg_path):
+                                    try:
+                                        info = analyze_audio_file(audio_p, ffmpeg_exe=ff)
+                                        video_modal_audio_load_result["info"] = info
+                                        video_modal_audio_load_result["error"] = ""
+                                    except Exception as ex:
+                                        video_modal_audio_load_result["info"] = None
+                                        video_modal_audio_load_result["error"] = str(ex)
+                                    finally:
+                                        video_modal_audio_load_result["done"] = True
+
+                                threading.Thread(target=_analyze_worker, daemon=True).start()
+                            continue
+
+                        # Seleção de formato de saída
+                        clicked_fmt = False
+                        for fmt_obj, f_rect in vm["fmt_btns"]:
+                            if f_rect.collidepoint(pos):
+                                video_modal_format = fmt_obj["id"]
+                                if exp_status == ExportStatus.ERROR:
+                                    video_export_state.reset()
+                                clicked_fmt = True
+                                break
+                        if clicked_fmt:
+                            continue
+
+                        # Cor do Chroma Key (somente quando Chroma MP4 está ativo)
+                        if video_modal_format == EXPORT_FORMAT_CHROMA_MP4 and vm["btn_chroma_color"].collidepoint(pos):
+                            root = tk.Tk()
+                            root.withdraw()
+                            root.attributes('-topmost', True)
+                            cur_c = tuple(video_modal_chroma_color or config['bg_color'])
+                            c = colorchooser.askcolor(title="Cor do Fundo Chroma Key", initialcolor=cur_c)
+                            root.destroy()
+                            if c[0]:
+                                video_modal_chroma_color = [int(x) for x in c[0]]
+                            continue
+
+                        # Resolução
+                        if vm["btn_res_720"].collidepoint(pos):
+                            video_modal_res = (1280, 720)
+                            continue
+                        if vm["btn_res_1080"].collidepoint(pos):
+                            video_modal_res = (1920, 1080)
+                            continue
+
+                        # FPS
+                        if vm["btn_fps_30"].collidepoint(pos):
+                            video_modal_fps = 30
+                            if video_modal_audio_info is not None and video_modal_audio_rms_fps != 30:
+                                video_modal_audio_rms = compute_frame_envelope(
+                                    video_modal_audio_info["samples"],
+                                    video_modal_audio_info["sample_rate"],
+                                    30,
+                                )
+                                video_modal_audio_rms_fps = 30
+                            continue
+                        if vm["btn_fps_60"].collidepoint(pos):
+                            video_modal_fps = 60
+                            if video_modal_audio_info is not None and video_modal_audio_rms_fps != 60:
+                                video_modal_audio_rms = compute_frame_envelope(
+                                    video_modal_audio_info["samples"],
+                                    video_modal_audio_info["sample_rate"],
+                                    60,
+                                )
+                                video_modal_audio_rms_fps = 60
+                            continue
+
+                        # Toggles de Piscar e Animações
+                        if vm["row_blink"].collidepoint(pos):
+                            video_modal_blinking = not video_modal_blinking
+                            continue
+                        if vm["row_anim"].collidepoint(pos):
+                            video_modal_animations = not video_modal_animations
+                            continue
+
+                        # Slider de Sensibilidade da Boca
+                        if vm["thresh_slider"].inflate(0, 16).collidepoint(pos):
+                            video_modal_dragging_thresh = True
+                            rel_x = max(0, min(pos[0] - vm["thresh_slider"].x, vm["thresh_slider"].width))
+                            video_modal_threshold = round(0.003 + (rel_x / vm["thresh_slider"].width) * 0.177, 3)
+                            continue
+
+                        # Botão Gerar Vídeo
+                        can_export_now = (
+                            all(paths.values())
+                            and bool(video_modal_audio_path)
+                            and (video_modal_audio_info is not None)
+                            and (video_modal_ffmpeg_path is not None)
+                            and (not video_modal_analyzing_audio)
+                        )
+                        if vm["btn_generate"].collidepoint(pos) and can_export_now:
+                            fmt_meta = next((f for f in EXPORT_FORMATS if f["id"] == video_modal_format), EXPORT_FORMATS[0])
+                            ext = fmt_meta["ext"]
+                            base_audio_name = os.path.splitext(os.path.basename(video_modal_audio_path))[0]
+                            suffix = "chroma" if ext == ".mp4" else "transparente"
+                            suggested_name = f"{base_audio_name}_pytuber_{suffix}{ext}"
+
+                            root = tk.Tk()
+                            root.withdraw()
+                            root.attributes('-topmost', True)
+                            if ext == ".mp4":
+                                ftypes = [("Vídeo MP4 (Chroma Key)", "*.mp4")]
+                            else:
+                                ftypes = [("Vídeo QuickTime Transparente (MOV)", "*.mov")]
+                            out_path = filedialog.asksaveasfilename(
+                                title="Salvar Vídeo Animado Como...",
+                                initialfile=suggested_name,
+                                defaultextension=ext,
+                                filetypes=ftypes,
+                            )
+                            root.destroy()
+
+                            if out_path:
+                                try:
+                                    # Garante sprites e guarda-roupa atualizados na memória antes do snapshot
+                                    if not images.get("char"):
+                                        images.update(load_character_images_scaled(paths, SCREEN_WIDTH * 0.9, SCREEN_HEIGHT * 0.9, config.get('char_scale', 1.0)))
+                                    load_wardrobe_images(config, wardrobe_images)
+                                    render_bundle = prepare_render_bundle(
+                                        config, images, wardrobe_images, SCREEN_WIDTH, SCREEN_HEIGHT
+                                    )
+                                    chroma_col = tuple(video_modal_chroma_color or config['bg_color'])
+                                    export_video_async(
+                                        state=video_export_state,
+                                        render_bundle=render_bundle,
+                                        audio_path=video_modal_audio_path,
+                                        output_path=out_path,
+                                        export_format=video_modal_format,
+                                        fps=video_modal_fps,
+                                        width=video_modal_res[0],
+                                        height=video_modal_res[1],
+                                        threshold=video_modal_threshold,
+                                        bg_color=chroma_col,
+                                        enable_animations=video_modal_animations,
+                                        enable_blinking=video_modal_blinking,
+                                        precomputed_audio=video_modal_audio_info,
+                                    )
+                                except Exception as ex:
+                                    video_export_state.update(
+                                        status=ExportStatus.ERROR,
+                                        error_message=str(ex),
+                                        status_text=f"Erro ao iniciar: {ex}",
+                                    )
                             continue
                         continue
 
@@ -1327,6 +1691,19 @@ def main():
                     elif btn_wardrobe.collidepoint(pos):
                         current_state = "WARDROBE"
                         load_wardrobe_images(config, wardrobe_images)
+
+                    elif btn_export_video.collidepoint(pos):
+                        if all(paths.values()):
+                            video_modal_ffmpeg_path = find_ffmpeg()
+                            video_modal_animations = config.get('animations_enabled', True)
+                            if video_modal_chroma_color is None:
+                                video_modal_chroma_color = list(config.get('bg_color', [0, 255, 0]))
+                            if video_export_state.snapshot()["status"] in (ExportStatus.DONE, ExportStatus.CANCELLED, ExportStatus.ERROR):
+                                video_export_state.reset()
+                            show_video_modal = True
+                        else:
+                            notification_text = "Selecione os 4 sprites antes de gerar um vídeo!"
+                            notification_time = time.time()
 
                     # Seleção de Sprites
                     else:
@@ -1624,6 +2001,9 @@ def main():
                 if dragging_wardrobe_slider:
                     dragging_wardrobe_slider = False
                     save_config(config)
+
+                if video_modal_dragging_thresh:
+                    video_modal_dragging_thresh = False
                 
                 if wardrobe_dragging_item_id:
                     save_config(config)
@@ -1631,7 +2011,11 @@ def main():
                 wardrobe_dragging_item_id = None
 
             elif event.type == pygame.MOUSEMOTION:
-                if dragging_slider:
+                if video_modal_dragging_thresh and show_video_modal:
+                    vm = get_video_modal_layout()
+                    rel_x = max(0, min(event.pos[0] - vm["thresh_slider"].x, vm["thresh_slider"].width))
+                    video_modal_threshold = round(0.003 + (rel_x / vm["thresh_slider"].width) * 0.177, 3)
+                elif dragging_slider:
                     rel_x = max(0, min(event.pos[0] - slider_rect.x, slider_rect.width))
                     SOUND_THRESHOLD = 0.01 + (rel_x / slider_rect.width) * 0.49
                     config['sound_threshold'] = round(SOUND_THRESHOLD, 3)
@@ -1712,7 +2096,11 @@ def main():
                         notification_time = time.time()
 
                 elif event.key == pygame.K_ESCAPE:
-                    if show_about_modal:
+                    if show_video_modal:
+                        exp_st = video_export_state.snapshot()["status"]
+                        if exp_st not in (ExportStatus.ANALYZING, ExportStatus.RENDERING, ExportStatus.FINALIZING):
+                            show_video_modal = False
+                    elif show_about_modal:
                         show_about_modal = False
                     elif show_update_modal:
                         show_update_modal = False
@@ -1885,7 +2273,7 @@ def main():
             # Indicador numérico de volume
             vol_pct = int(min(1.0, current_volume / (SOUND_THRESHOLD * 3.0 + 0.001)) * 100)
             vol_info = get_font(12).render(f"Volume: {vol_pct}%", True, Theme.TEXT_MUTED)
-            screen.blit(vol_info, (preview_card_rect.right - vol_info.get_width() - 16, 406))
+            screen.blit(vol_info, (preview_card_rect.right - vol_info.get_width() - 16, 416))
 
             # Painel de Controles Inferiores (INICIAR, Câmera Virtual, Posições/Guarda-Roupa)
             draw_card(screen, controls_card_rect, radius=12)
@@ -1940,7 +2328,20 @@ def main():
             t_ward = get_font(13).render("Guarda-Roupa", True, Theme.TEXT_PRIMARY)
             screen.blit(t_pos, t_pos.get_rect(center=btn_positioning.center))
             screen.blit(t_ward, t_ward.get_rect(center=btn_wardrobe.center))
-            if h_pos or h_ward: hover_clickable = True
+
+            # Botão Gerar Vídeo por Áudio (Chroma Key / QuickTime Transparente)
+            h_vid = btn_export_video.collidepoint(mouse_pos)
+            vid_bg = Theme.BTN_HOVER if (h_vid and can_start) else Theme.BTN_NEUTRAL
+            vid_border = Theme.ACCENT if (h_vid and can_start) else Theme.BORDER
+            vid_col = Theme.TEXT_PRIMARY if can_start else Theme.TEXT_MUTED
+            draw_card(screen, btn_export_video, border_color=vid_border, bg_color=vid_bg, radius=8)
+            t_vid = get_font(13, bold=True).render("Gerar Vídeo por Áudio", True, vid_col)
+            vid_total_w = 18 + t_vid.get_width()
+            vid_start_x = btn_export_video.centerx - vid_total_w // 2
+            draw_icon_video(screen, (vid_start_x + 7, btn_export_video.centery), 14, Theme.ACCENT if can_start else Theme.TEXT_MUTED)
+            screen.blit(t_vid, (vid_start_x + 22, btn_export_video.centery - t_vid.get_height() // 2))
+
+            if h_pos or h_ward or (h_vid and can_start): hover_clickable = True
 
             # 3. COLUNA DIREITA (Cards de Sprites, Áudio e Ajustes)
             
@@ -2281,7 +2682,7 @@ def main():
                     vcam_ver = "Não instalada"
 
                 details = [
-                    ("Data da Release:", RELEASE_DATE or "25/11/2026"),
+                    ("Data da Release:", RELEASE_DATE or "03/12/2026"),
                     ("Versão do Python:", py_ver),
                     ("Sistema Operacional:", os_ver),
                     ("Motor Gráfico:", f"pygame-ce {pygame_ver}"),
@@ -2318,6 +2719,225 @@ def main():
 
                 if h_ab_chk or h_ab_dsm:
                     hover_clickable = True
+
+            # 8. MODAL DE EXPORTAÇÃO DE VÍDEO POR ÁUDIO (CHROMA KEY / QUICKTIME ALPHA)
+            if show_video_modal and current_state == "MENU":
+                vm = get_video_modal_layout()
+                exp_snap = video_export_state.snapshot()
+                exp_status = exp_snap["status"]
+                is_busy = exp_status in (ExportStatus.ANALYZING, ExportStatus.RENDERING, ExportStatus.FINALIZING)
+
+                overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+                overlay.fill((0, 0, 0, 195))
+                screen.blit(overlay, (0, 0))
+
+                m_rect = vm["modal_rect"]
+                draw_card(screen, m_rect, border_color=Theme.BORDER_LIGHT, bg_color=Theme.PANEL, radius=12)
+
+                # Header do Modal
+                draw_icon_video(screen, (m_rect.x + 34, m_rect.y + 28), 16, Theme.ACCENT)
+                screen.blit(get_font(16, bold=True).render("Gerar Vídeo por Áudio", True, Theme.TEXT_PRIMARY), (m_rect.x + 50, m_rect.y + 18))
+                screen.blit(get_font(12).render("Anime o avatar automaticamente a partir de um arquivo de áudio", True, Theme.TEXT_SECONDARY), (m_rect.x + 24, m_rect.y + 44))
+
+                h_vclose = vm["btn_close"].collidepoint(mouse_pos)
+                if h_vclose:
+                    pygame.draw.rect(screen, Theme.BTN_HOVER, vm["btn_close"], border_radius=4)
+                    hover_clickable = True
+                draw_icon_close(screen, vm["btn_close"].center, 10, Theme.TEXT_PRIMARY if h_vclose else Theme.TEXT_SECONDARY)
+
+                # --- Seção 1: Arquivo de Áudio ---
+                draw_card(screen, vm["audio_card"], border_color=Theme.BORDER, bg_color=Theme.CARD_INNER, radius=8)
+                if video_modal_audio_path:
+                    a_name = os.path.basename(video_modal_audio_path)
+                    if len(a_name) > 46:
+                        a_name = a_name[:43] + "..."
+                    screen.blit(get_font(13, bold=True).render(a_name, True, Theme.TEXT_PRIMARY), (vm["audio_card"].x + 14, vm["audio_card"].y + 10))
+                else:
+                    screen.blit(get_font(13, bold=True).render("Nenhum arquivo de áudio selecionado", True, Theme.TEXT_SECONDARY), (vm["audio_card"].x + 14, vm["audio_card"].y + 10))
+
+                speaking_pct_str = ""
+                if video_modal_analyzing_audio:
+                    sub_audio_txt = "Analisando áudio..."
+                    sub_audio_col = Theme.ACCENT
+                elif video_modal_audio_error:
+                    sub_audio_txt = video_modal_audio_error[:62]
+                    sub_audio_col = Theme.DANGER
+                elif video_modal_audio_info is not None:
+                    dur = video_modal_audio_info["duration"]
+                    tot_f = len(video_modal_audio_rms) if video_modal_audio_rms is not None else int(dur * video_modal_fps)
+                    if video_modal_audio_rms is not None and len(video_modal_audio_rms) > 0:
+                        spk_mask = compute_speaking_mask(video_modal_audio_rms, video_modal_threshold, video_modal_fps)
+                        spk_pct = int(round((float(np.sum(spk_mask)) / len(spk_mask)) * 100))
+                        speaking_pct_str = f"Fala: {spk_pct}%"
+                        sub_audio_txt = f"Duração: {dur:.1f}s  •  {tot_f} frames  •  Fala detectada: {spk_pct}%"
+                    else:
+                        sub_audio_txt = f"Duração: {dur:.1f}s  •  {tot_f} frames"
+                    sub_audio_col = Theme.ACCENT_GREEN
+                else:
+                    sub_audio_txt = "Formatos aceitos: WAV, MP3, OGG, M4A, FLAC, AAC, OPUS"
+                    sub_audio_col = Theme.TEXT_MUTED
+                screen.blit(get_font(11).render(sub_audio_txt, True, sub_audio_col), (vm["audio_card"].x + 14, vm["audio_card"].y + 33))
+
+                h_pick = vm["btn_pick_audio"].collidepoint(mouse_pos) and not is_busy and not video_modal_analyzing_audio
+                draw_card(screen, vm["btn_pick_audio"], border_color=Theme.BORDER_LIGHT if h_pick else Theme.BORDER, bg_color=Theme.BTN_HOVER if h_pick else Theme.BTN_NEUTRAL, radius=6)
+                t_pick = get_font(12, bold=True).render("Escolher Áudio", True, Theme.TEXT_PRIMARY if not is_busy else Theme.TEXT_MUTED)
+                screen.blit(t_pick, t_pick.get_rect(center=vm["btn_pick_audio"].center))
+                if h_pick: hover_clickable = True
+
+                # --- Seção 2: Formato de Saída ---
+                screen.blit(get_font(12, bold=True).render("Formato de Saída", True, Theme.TEXT_SECONDARY), (m_rect.x + 24, vm["fmt_y"] - 20))
+                selected_fmt_meta = EXPORT_FORMATS[0]
+                for fmt_obj, f_rect in vm["fmt_btns"]:
+                    is_sel = (video_modal_format == fmt_obj["id"])
+                    if is_sel:
+                        selected_fmt_meta = fmt_obj
+                    h_fmt = f_rect.collidepoint(mouse_pos) and not is_busy
+                    f_bg = Theme.ACCENT if is_sel else (Theme.BTN_HOVER if h_fmt else Theme.BTN_NEUTRAL)
+                    f_border = None if is_sel else (Theme.BORDER_LIGHT if h_fmt else Theme.BORDER)
+                    draw_card(screen, f_rect, border_color=f_border, bg_color=f_bg, radius=7)
+                    t_f = get_font(12, bold=is_sel).render(fmt_obj["short"], True, (255, 255, 255) if is_sel else Theme.TEXT_PRIMARY)
+                    screen.blit(t_f, t_f.get_rect(center=f_rect.center))
+                    if h_fmt: hover_clickable = True
+
+                # Descrição do formato + Cor Chroma (quando MP4 Chroma)
+                desc_txt = selected_fmt_meta["desc"]
+                screen.blit(get_font(11).render(desc_txt, True, Theme.TEXT_MUTED), (m_rect.x + 24, vm["fmt_y"] + 48))
+                if video_modal_format == EXPORT_FORMAT_CHROMA_MP4:
+                    h_cc = vm["btn_chroma_color"].collidepoint(mouse_pos) and not is_busy
+                    draw_card(screen, vm["btn_chroma_color"], border_color=Theme.BORDER_LIGHT if h_cc else Theme.BORDER, bg_color=Theme.BTN_HOVER if h_cc else Theme.BTN_NEUTRAL, radius=6)
+                    c_rgb = tuple(video_modal_chroma_color or config['bg_color'])
+                    sw_c = pygame.Rect(vm["btn_chroma_color"].x + 8, vm["btn_chroma_color"].y + 5, 16, 16)
+                    pygame.draw.rect(screen, c_rgb, sw_c, border_radius=3)
+                    pygame.draw.rect(screen, Theme.BORDER_LIGHT, sw_c, width=1, border_radius=3)
+                    t_cc = get_font(11, bold=True).render("Cor do Chroma", True, Theme.TEXT_PRIMARY)
+                    screen.blit(t_cc, (sw_c.right + 8, vm["btn_chroma_color"].y + 5))
+                    if h_cc: hover_clickable = True
+
+                # --- Seção 3: Resolução, FPS e Animações ---
+                draw_card(screen, vm["cfg_left"], border_color=Theme.BORDER, bg_color=Theme.CARD_INNER, radius=8)
+                draw_card(screen, vm["cfg_right"], border_color=Theme.BORDER, bg_color=Theme.CARD_INNER, radius=8)
+
+                screen.blit(get_font(12, bold=True).render("Resolução", True, Theme.TEXT_SECONDARY), (vm["cfg_left"].x + 12, vm["cfg_left"].y + 18))
+                for label_r, val_r, r_rect in [("720p", (1280, 720), vm["btn_res_720"]), ("1080p", (1920, 1080), vm["btn_res_1080"])]:
+                    is_sr = (video_modal_res == val_r)
+                    h_sr = r_rect.collidepoint(mouse_pos) and not is_busy
+                    draw_card(screen, r_rect, border_color=None if is_sr else Theme.BORDER, bg_color=Theme.ACCENT if is_sr else (Theme.BTN_HOVER if h_sr else Theme.BTN_NEUTRAL), radius=6)
+                    tr = get_font(12, bold=is_sr).render(label_r, True, (255, 255, 255) if is_sr else Theme.TEXT_PRIMARY)
+                    screen.blit(tr, tr.get_rect(center=r_rect.center))
+                    if h_sr: hover_clickable = True
+
+                screen.blit(get_font(12, bold=True).render("FPS", True, Theme.TEXT_SECONDARY), (vm["cfg_left"].x + 12, vm["cfg_left"].y + 58))
+                for label_f, val_f, f_rect in [("30 FPS", 30, vm["btn_fps_30"]), ("60 FPS", 60, vm["btn_fps_60"])]:
+                    is_sf = (video_modal_fps == val_f)
+                    h_sf = f_rect.collidepoint(mouse_pos) and not is_busy
+                    draw_card(screen, f_rect, border_color=None if is_sf else Theme.BORDER, bg_color=Theme.ACCENT if is_sf else (Theme.BTN_HOVER if h_sf else Theme.BTN_NEUTRAL), radius=6)
+                    tf = get_font(12, bold=is_sf).render(label_f, True, (255, 255, 255) if is_sf else Theme.TEXT_PRIMARY)
+                    screen.blit(tf, tf.get_rect(center=f_rect.center))
+                    if h_sf: hover_clickable = True
+
+                h_blk = vm["row_blink"].collidepoint(mouse_pos) and not is_busy
+                screen.blit(get_font(12, bold=True).render("Piscar Olhos", True, Theme.TEXT_PRIMARY), (vm["row_blink"].x + 6, vm["row_blink"].y + 10))
+                draw_toggle_switch(screen, vm["sw_blink"], video_modal_blinking, hover=h_blk)
+
+                h_anm = vm["row_anim"].collidepoint(mouse_pos) and not is_busy
+                screen.blit(get_font(12, bold=True).render("Respiração e Oscilação", True, Theme.TEXT_PRIMARY), (vm["row_anim"].x + 6, vm["row_anim"].y + 10))
+                draw_toggle_switch(screen, vm["sw_anim"], video_modal_animations, hover=h_anm)
+                if h_blk or h_anm: hover_clickable = True
+
+                # --- Seção 4: Sensibilidade da Boca ---
+                draw_card(screen, vm["sens_card"], border_color=Theme.BORDER, bg_color=Theme.CARD_INNER, radius=8)
+                screen.blit(get_font(12, bold=True).render("Sensibilidade da Boca (Limiar de Áudio)", True, Theme.TEXT_SECONDARY), (vm["sens_card"].x + 14, vm["sens_card"].y + 10))
+                sens_right_txt = f"Limiar: {video_modal_threshold:.3f}" + (f"  •  {speaking_pct_str}" if speaking_pct_str else "")
+                s_val_surf = get_font(12, bold=True).render(sens_right_txt, True, Theme.ACCENT)
+                screen.blit(s_val_surf, (vm["sens_card"].right - s_val_surf.get_width() - 14, vm["sens_card"].y + 10))
+
+                sl_r = vm["thresh_slider"]
+                pygame.draw.rect(screen, Theme.BTN_NEUTRAL, sl_r, border_radius=6)
+                t_ratio = max(0.0, min(1.0, (video_modal_threshold - 0.003) / 0.177))
+                fill_w = int(t_ratio * sl_r.width)
+                if fill_w > 0:
+                    pygame.draw.rect(screen, Theme.ACCENT, (sl_r.x, sl_r.y, fill_w, sl_r.height), border_radius=6)
+                knob_x = sl_r.x + fill_w
+                knob_r = pygame.Rect(knob_x - 7, sl_r.y - 3, 14, sl_r.height + 6)
+                pygame.draw.rect(screen, (255, 255, 255), knob_r, border_radius=4)
+                if sl_r.inflate(0, 16).collidepoint(mouse_pos) and not is_busy:
+                    hover_clickable = True
+
+                # --- Seção 5: Progresso & Ações ---
+                if is_busy:
+                    prog_val = exp_snap["progress"]
+                    elapsed_s = exp_snap["elapsed_seconds"]
+                    p_txt = f"{exp_snap['status_text']}  •  {elapsed_s:.1f}s"
+                    screen.blit(get_font(12, bold=True).render(p_txt, True, Theme.TEXT_PRIMARY), (vm["prog_bar"].x, vm["prog_bar"].y - 20))
+                    pygame.draw.rect(screen, Theme.CARD_INNER, vm["prog_bar"], border_radius=6)
+                    pw = int(vm["prog_bar"].width * prog_val)
+                    if pw > 0:
+                        pygame.draw.rect(screen, Theme.ACCENT_GREEN, (vm["prog_bar"].x, vm["prog_bar"].y, pw, vm["prog_bar"].height), border_radius=6)
+
+                    h_cxl = vm["btn_cancel_export"].collidepoint(mouse_pos)
+                    draw_card(screen, vm["btn_cancel_export"], border_color=Theme.DANGER if h_cxl else Theme.BORDER, bg_color=Theme.DANGER_BG if h_cxl else Theme.BTN_NEUTRAL, radius=6)
+                    t_cxl = get_font(12, bold=True).render("Cancelar", True, Theme.DANGER if h_cxl else Theme.TEXT_PRIMARY)
+                    screen.blit(t_cxl, t_cxl.get_rect(center=vm["btn_cancel_export"].center))
+                    if h_cxl: hover_clickable = True
+
+                elif exp_status == ExportStatus.DONE:
+                    done_msg = f"✓ Vídeo gerado em {exp_snap['elapsed_seconds']:.1f}s!"
+                    out_file_short = os.path.basename(exp_snap["output_path"])
+                    if len(out_file_short) > 54:
+                        out_file_short = out_file_short[:51] + "..."
+                    screen.blit(get_font(13, bold=True).render(done_msg, True, Theme.ACCENT_GREEN), (m_rect.x + 24, vm["sens_card"].bottom + 14))
+                    screen.blit(get_font(11).render(out_file_short, True, Theme.TEXT_SECONDARY), (m_rect.x + 24, vm["sens_card"].bottom + 34))
+
+                    h_new = vm["btn_new_export"].collidepoint(mouse_pos)
+                    h_open = vm["btn_open_folder"].collidepoint(mouse_pos)
+                    h_dcls = vm["btn_done_close"].collidepoint(mouse_pos)
+
+                    draw_card(screen, vm["btn_new_export"], border_color=Theme.BORDER_LIGHT if h_new else Theme.BORDER, bg_color=Theme.BTN_HOVER if h_new else Theme.BTN_NEUTRAL, radius=6)
+                    tn = get_font(12).render("Novo Vídeo", True, Theme.TEXT_PRIMARY)
+                    screen.blit(tn, tn.get_rect(center=vm["btn_new_export"].center))
+
+                    draw_card(screen, vm["btn_open_folder"], border_color=None, bg_color=Theme.ACCENT_GREEN_HOVER if h_open else Theme.ACCENT_GREEN, radius=6)
+                    to = get_font(12, bold=True).render("Abrir Pasta", True, (255, 255, 255))
+                    screen.blit(to, to.get_rect(center=vm["btn_open_folder"].center))
+
+                    draw_card(screen, vm["btn_done_close"], border_color=Theme.BORDER_LIGHT if h_dcls else Theme.BORDER, bg_color=Theme.BTN_HOVER if h_dcls else Theme.BTN_NEUTRAL, radius=6)
+                    td = get_font(12).render("Fechar", True, Theme.TEXT_PRIMARY)
+                    screen.blit(td, td.get_rect(center=vm["btn_done_close"].center))
+                    if h_new or h_open or h_dcls: hover_clickable = True
+
+                else:
+                    # IDLE / CANCELLED / ERROR
+                    if exp_status == ExportStatus.ERROR:
+                        err_msg = exp_snap["error_message"][:78]
+                        screen.blit(get_font(11, bold=True).render(f"Erro: {err_msg}", True, Theme.DANGER), (m_rect.x + 24, vm["sens_card"].bottom + 14))
+                    elif exp_status == ExportStatus.CANCELLED:
+                        screen.blit(get_font(11).render("Exportação cancelada pelo usuário.", True, Theme.WARNING), (m_rect.x + 24, vm["sens_card"].bottom + 14))
+
+                    # Status FFmpeg no rodapé esquerdo
+                    if video_modal_ffmpeg_path:
+                        draw_badge(screen, m_rect.x + 24, vm["footer_y"] + 6, "✓ FFmpeg pronto", Theme.ACCENT_GREEN, (16, 46, 32), border_color=Theme.ACCENT_GREEN, radius=5)
+                    else:
+                        draw_badge(screen, m_rect.x + 24, vm["footer_y"] + 6, "⚠ FFmpeg não encontrado", Theme.WARNING, Theme.WARNING_BG, border_color=Theme.WARNING, radius=5)
+
+                    h_dsm = vm["btn_dismiss"].collidepoint(mouse_pos)
+                    draw_card(screen, vm["btn_dismiss"], border_color=Theme.BORDER_LIGHT if h_dsm else Theme.BORDER, bg_color=Theme.BTN_HOVER if h_dsm else Theme.BTN_NEUTRAL, radius=6)
+                    t_d = get_font(12).render("Fechar", True, Theme.TEXT_PRIMARY)
+                    screen.blit(t_d, t_d.get_rect(center=vm["btn_dismiss"].center))
+
+                    can_gen = (
+                        all(paths.values())
+                        and bool(video_modal_audio_path)
+                        and (video_modal_audio_info is not None)
+                        and (video_modal_ffmpeg_path is not None)
+                        and (not video_modal_analyzing_audio)
+                    )
+                    h_gen = vm["btn_generate"].collidepoint(mouse_pos) and can_gen
+                    gen_bg = (Theme.ACCENT_GREEN_HOVER if h_gen else Theme.ACCENT_GREEN) if can_gen else Theme.BTN_NEUTRAL
+                    gen_fg = (255, 255, 255) if can_gen else Theme.TEXT_MUTED
+                    draw_card(screen, vm["btn_generate"], border_color=None if can_gen else Theme.BORDER, bg_color=gen_bg, radius=6)
+                    t_g = get_font(12, bold=True).render("Gerar Vídeo", True, gen_fg)
+                    screen.blit(t_g, t_g.get_rect(center=vm["btn_generate"].center))
+                    if h_dsm or h_gen: hover_clickable = True
 
         elif current_state == "POSITIONING":
             # Modo de Posições Moderno
@@ -2633,6 +3253,7 @@ def main():
         pygame.display.flip()
         clock.tick(config.get('fps_limit', 60))
 
+    video_export_state.request_cancel()
     if vcam:
         vcam.close()
     pygame.quit()

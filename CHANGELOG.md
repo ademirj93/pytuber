@@ -7,6 +7,21 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ---
 
+## [0.12.03] - 03/12/2026
+
+### 🎬 Novas Funcionalidades
+- **Exportação de Vídeo por Áudio (Chroma Key & QuickTime Transparente):**
+  - Novo módulo [video_exporter.py](video_exporter.py) e botão **"Gerar Vídeo por Áudio"** integrado ao painel de controles do Studio.
+  - Suporte a qualquer formato de áudio compatível com FFmpeg (`WAV`, `MP3`, `OGG`, `M4A`, `FLAC`, `AAC`, `OPUS`), sincronizando automaticamente a abertura da boca, piscadas de olhos, respiração e oscilação do avatar com o áudio enviado.
+  - **3 Formatos de Saída:**
+    - **Chroma Key (`.mp4`):** H.264 (`libx264`, `yuv420p`) com cor de fundo Chroma personalizável e áudio AAC 192k.
+    - **QuickTime ProRes 4444 (`.mov`):** Fundo transparente real com canal Alpha (`prores_ks`, `yuva444p`), ideal para Premiere Pro, DaVinci Resolve, After Effects e CapCut.
+    - **QuickTime Animation / RLE (`.mov`):** Fundo transparente sem perdas (`qtrle`, `argb`) e arquivos mais leves para gráficos 2D.
+  - **Modal Interativo Dark Mode:** Prévia instantânea de duração e porcentagem de fala detectada, slider de sensibilidade da boca, seleção de resolução (`720p` / `1080p`), taxa de quadros (`30` / `60 FPS`), barra de progresso em tempo real, cancelamento limpo e botão **"Abrir Pasta"** ao concluir.
+- **Empacotamento:** Adicionado `--hidden-import=video_exporter` ao script [build.py](build.py) para compilação completa com PyInstaller.
+
+---
+
 ## [0.11.25b3] - 25/11/2026
 
 ### ✨ Novas Funcionalidades
